@@ -1,130 +1,124 @@
-import os
-import time
-import pandas as pd
-import re 
 import concurrent.futures
-
+import os
+import re
+import time
 from datetime import datetime
-from Bio import SeqIO, SeqRecord
+from functools import partial
+
+import pandas as pd
+from Bio import SeqIO
+from Bio.SeqRecord import SeqRecord
 
 from app.DeBruijnGraph import DeBruijnGraph
 from app.GraphProccesor import GraphProccesor
 
 
-class FastaProccesor(object):
+def _process_record(
+    record: SeqRecord,
+    k: int = 3,
+    sml: int = 9,
+    minimal_size: int = 9,
+    umbral: int = 2,
+    max_dist_pos: int = 3,
+    min_cycles_joined: int = 3,
+):
+    start = time.perf_counter()
+    bruijn = DeBruijnGraph(sequence=str(record.seq), k=k)
+    proccesor = GraphProccesor(
+        deBruijinGraph=bruijn,
+        sml=sml,
+        minimal_size=minimal_size,
+        umbral=umbral,
+        max_dist_pos=max_dist_pos,
+        min_cycles_joined=min_cycles_joined,
+    )
+    repeats = proccesor.proccess()
+    repeats["SequenceId"] = record.id
+    repeats["Duration"] = time.perf_counter() - start
+    print(repeats.shape[0], record.id)
+    return repeats
 
+
+class FastaProccesor:
     def __get_outputfile_name(self, local_file_fasta, output_folder_path):
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stem = os.path.splitext(os.path.basename(local_file_fasta))[0] or "results"
+        if not re.search(r"\w", stem):
+            stem = "results"
+        return os.path.join(output_folder_path, f"{stem}_{timestamp}.csv")
 
-        pattern = r"[\\\/]([^\\\/]+)\.\w+$"
-        match = re.search(pattern, local_file_fasta)
-        file_name = 'results'
-        if match: 
-            file_name = match.group(1)
-        output_file_path = os.path.join(output_folder_path, f'{file_name}_{timestamp}.csv') 
-        return output_file_path
-
-    def process_sequence(self, record: SeqRecord, 
-                            k: int = 3, 
-                            sml: int = 9, 
-                            minimal_size: int = 9, 
-                            umbral: int = 2, 
-                            max_dist_pos: int = 3, 
-                            min_cycles_joined: int = 3
-                            ): 
-        return self.__process_sequence(record, k, sml, minimal_size, umbral, max_dist_pos, min_cycles_joined)
-
-    def __process_sequence(self, 
-                            record: SeqRecord, 
-                            k: int = 3, 
-                            sml: int = 9, 
-                            minimal_size: int = 9, 
-                            umbral: int = 2, 
-                            max_dist_pos: int = 3, 
-                            min_cycles_joined: int = 3
-                            ):
-        
-        seq = str(record.seq)
-        start = time.time()
-        bruijn = DeBruijnGraph(sequence=seq, k=k)
-        proccesor = GraphProccesor(
-            deBruijinGraph=bruijn, 
-            sml=sml, 
-            minimal_size = minimal_size, 
-            umbral=umbral,
-            max_dist_pos=max_dist_pos, 
-            min_cycles_joined=min_cycles_joined 
+    def process_sequence(
+        self,
+        record: SeqRecord,
+        k: int = 3,
+        sml: int = 9,
+        minimal_size: int = 9,
+        umbral: int = 2,
+        max_dist_pos: int = 3,
+        min_cycles_joined: int = 3,
+    ):
+        return _process_record(
+            record, k, sml, minimal_size, umbral, max_dist_pos, min_cycles_joined
         )
-        repeats = proccesor.proccess()
-        end = time.time()
-        duration = end - start
-        repeats["SequenceId"] = record.id
-        repeats["Duration"] = duration
-        print(repeats.shape[0], record.id)
-        return repeats
 
     def __validate_files(self, input_fasta_path, output_folder_path):
-        ban = True
+        if not input_fasta_path:
+            print("Please provide a fasta file path")
+            return False
+        if not output_folder_path:
+            print("Please provide a path to store results")
+            return False
+        if not os.path.isfile(input_fasta_path):
+            print("Input FASTA file does not exist.")
+            return False
         try:
-            if input_fasta_path and output_folder_path:
-                # Check if input FASTA file exists
-                if not os.path.exists(input_fasta_path):
-                    print("Input FASTA file does not exist.")
-                    ban = False
+            os.makedirs(output_folder_path, exist_ok=True)
+        except OSError as exc:
+            print(exc)
+            return False
+        return True
 
-                # Create output directory if it doesn't exist
-                output_directory = os.path.dirname(output_folder_path)
-                if not os.path.exists(output_directory) and ban:
-                    os.makedirs(output_directory)
-                    print(f"Output directory '{output_directory}' created.")
+    def process_sequences_in_parallel(
+        self,
+        input_fasta_path,
+        output_folder_path,
+        k=3,
+        sml=9,
+        workers=4,
+        minimal_size=9,
+        umbral=14,
+        max_dist_pos: int = 3,
+        min_cycles_joined: int = 3,
+    ):
+        if not self.__validate_files(
+            input_fasta_path=input_fasta_path, output_folder_path=output_folder_path
+        ):
+            return
 
-            elif not input_fasta_path:
-                ban = False
-                print("Please provide a fasta file path")
-            elif not output_folder_path:
-                ban = False
-                print("Please provide a path to store results")
+        records = list(SeqIO.parse(input_fasta_path, "fasta"))
+        if not records:
+            print("No sequences found in the FASTA file.")
+            return
 
-        except Exception as e:
-            ban = False
-            print(e)
+        worker = partial(
+            _process_record,
+            k=k,
+            sml=sml,
+            minimal_size=minimal_size,
+            umbral=umbral,
+            max_dist_pos=max_dist_pos,
+            min_cycles_joined=min_cycles_joined,
+        )
+        chunksize = max(1, min(32, len(records) // (workers * 4) or 1))
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as executor:
+            frames = list(executor.map(worker, records, chunksize=chunksize))
 
-        return ban
+        if not frames:
+            return
 
-    def process_sequences_in_parallel(self, 
-                                      input_fasta_path, 
-                                      output_folder_path, 
-                                      k=3, sml=9, 
-                                      workers=4, 
-                                      minimal_size = 9, 
-                                      umbral = 14, 
-                                      max_dist_pos: int = 3, 
-                                      min_cycles_joined: int = 3):
-        
-        if self.__validate_files(input_fasta_path=input_fasta_path, output_folder_path=output_folder_path):
-            all_repeats = None
-            with concurrent.futures.ProcessPoolExecutor(
-                max_workers=workers
-            ) as executor:
-                records = list(SeqIO.parse(input_fasta_path, "fasta"))
-                results = executor.map(
-                    self.process_sequence,
-                    records,
-                    [k]*len(records), 
-                    [sml]*len(records), 
-                    [minimal_size]*len(records), 
-                    [umbral]*len(records),
-                    [max_dist_pos]*len(records), 
-                    [min_cycles_joined]*len(records), 
-                )
-
-                for repeats in results:
-                    if all_repeats is not None:
-                        all_repeats = pd.concat([all_repeats, repeats], axis=0)
-                    else:
-                        all_repeats = repeats
-
-            if all_repeats is not None:
-                file_path = self.__get_outputfile_name(local_file_fasta=input_fasta_path, output_folder_path=output_folder_path)
-                all_repeats.to_csv(file_path, index=False)
-                print(f"Results saved to '{output_folder_path}'.")
+        all_repeats = pd.concat(frames, ignore_index=True)
+        file_path = self.__get_outputfile_name(
+            local_file_fasta=input_fasta_path, output_folder_path=output_folder_path
+        )
+        all_repeats.to_csv(file_path, index=False)
+        print(f"Results saved to '{file_path}'.")

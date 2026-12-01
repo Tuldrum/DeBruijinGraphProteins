@@ -1,0 +1,50 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "debruijn-graph-proteins"
+version = "1.1.0"
+description = "Find tandem repeats in protein sequences with a De Bruijn graph"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "GPL-2.0-only" }
+dependencies = [
+  "biopython>=1.81",
+  "numpy>=1.26",
+  "pandas>=2.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pip-tools>=7.5",
+  "pytest>=8",
+  "ruff>=0.8",
+]
+
+[project.scripts]
+bruijn-processor = "Proccesor:main"
+
+[tool.setuptools]
+py-modules = ["Proccesor"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["app", "tests", "Proccesor.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "Proccesor"]
+
+[tool.ruff.format]
+quote-style = "double"
