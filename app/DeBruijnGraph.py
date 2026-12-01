@@ -1,4 +1,5 @@
 import json
+
 import numpy as np
 
 
@@ -12,7 +13,7 @@ class DeBruijnGraph:
         Initialize the De Bruijn graph with a given sequence and k-mer length.
 
         Args:
-            sequence (str): The input DNA sequence.
+            sequence (str): The input protein sequence.
             k (int): The length of k-mers to consider.
         """
         self.__sequence = sequence
@@ -43,31 +44,48 @@ class DeBruijnGraph:
         self.__graph = self.__generate_graph()
 
     def __str__(self) -> str:
-        return json.dumps(self.__graph)
+        return json.dumps(self.__graph.tolist())
 
     def __generate_graph(self):
         """
         Generate the De Bruijn graph based on the sequence and k-mer length.
 
-        Returns:
-            links: The De Bruijn graph representation.
-        """
-        sequence = self.sequence
-        k = self.kmer_size
-        cnt = 0
-        links = list()
-        for i in range(len(self.sequence) - (k - 1)):
-            pref, suf = sequence[i : k + i - 1], sequence[i + 1 : k + i]
-            if pref not in self.__normalized_nodes:
-                cnt += 1
-                self.__normalized_nodes[pref] = cnt
-            if suf not in self.__normalized_nodes:
-                cnt += 1
-                self.__normalized_nodes[suf] = cnt
+        Nodes are (k-1)-mers. Each edge keeps the sequence position so repeats
+        can be mapped back to the protein. Node ids are rebuilt from scratch
+        whenever the sequence or k changes.
 
-            pref, suf = self.__normalized_nodes[pref], self.__normalized_nodes[suf]
-            links.append([pref, suf, i])
-        return np.array(links)
+        Returns:
+            links: The De Bruijn graph representation, shape (n, 3).
+        """
+        sequence = self.__sequence
+        k = self.__kmer_size
+        node_length = k - 1
+        n_edges = len(sequence) - node_length
+        nodes: dict[str, int] = {}
+        self.__normalized_nodes = nodes
+
+        if n_edges <= 0:
+            return np.empty((0, 3), dtype=np.int64)
+
+        links = np.empty((n_edges, 3), dtype=np.int64)
+        cnt = 0
+        for i in range(n_edges):
+            pref = sequence[i : i + node_length]
+            suf = sequence[i + 1 : i + k]
+            pref_id = nodes.get(pref)
+            if pref_id is None:
+                cnt += 1
+                pref_id = cnt
+                nodes[pref] = pref_id
+            suf_id = nodes.get(suf)
+            if suf_id is None:
+                cnt += 1
+                suf_id = cnt
+                nodes[suf] = suf_id
+            links[i, 0] = pref_id
+            links[i, 1] = suf_id
+            links[i, 2] = i
+        return links
 
     def get_sub_sequence(self, x0, x1):
         subsequence = "Error"
